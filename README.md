@@ -1,7 +1,7 @@
 <div align="center">
 
 # ⚓ Wolves of the Spanish Main
-**An Original 3D Open-World Age-of-Sail Pirate RPG — Built Bare-Metal for the RS-97 Plus (Ingenic JZ4760B / RetroFW 2.4+)**
+**An Original 3D Open-World Age-of-Sail Pirate RPG — Built Bare-Metal for the RS-97 Plus (Ingenic JZ4760B / RetroFW 2.3+)**
 
 *Playable Alpha Tech Demo (`v0.2.5-alpha`)*
 
@@ -73,7 +73,7 @@
 
 ---
 
-## Installation (RS-97 Plus / RetroFW 2.4+)
+## Installation (RS-97 Plus / RetroFW 2.3+)
 
 Download one of the two `.opk` packages from the [**Releases**](../../releases) page and copy it to `/media/RETROFW/game/` on your SD card:
 - **`wolves-of-the-spanish-main.opk`** (~30 MB) — Complete self-contained release with all **10 Studio OST tracks** + **24-Voice COR7 AUX Synth**.
@@ -99,7 +99,7 @@ Download one of the two `.opk` packages from the [**Releases**](../../releases) 
 
 ## Building From Source
 
-Requires the RetroFW 2.3/2.4 MIPS32 SDK (`mipsel-RetroFW-linux-uclibc-gcc`, `SDL2`, `libgc200`, `libjzaux`):
+Requires the RetroFW 2.3+ MIPS32 SDK (`mipsel-RetroFW-linux-uclibc-gcc`, `SDL2`, `libgc200`, `libjzaux`):
 
 ```bash
 # 1. Build 330 MHz AUX firmware (verifies 0 MIPS32r2, 0 FPU, 0 DIV ops)
