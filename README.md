@@ -18,6 +18,8 @@
 **Wolves of the Spanish Main** is an original open-world maritime pirate RPG inspired by *Sid Meier's Pirates!*, *Mount & Blade: Warband*, and *Sea Dogs* — engineered from scratch in C to push every silicon block of the **Ingenic JZ4760B** handheld (**660 MHz MIPS32 Core 0**, **330 MHz Bare-Metal AUX Coprocessor**, and **197 MHz Vivante GC200 2D GPU**).
 
 > **Note:** This `v0.2.5-alpha` release is a **Playable Tech Demo** showcasing the custom 3D ocean/voxel/lighting engine, unified `24 km × 16 km` Caribbean open world, living marine ecology, dynamic 24-hour weather, multi-ship naval broadside combat, and dual-mode 10-track symphonic soundtrack. Deep RPG progression (Squadrons, Officers, Living Wars, Treasure Maps, Boarding Duels & Fortress Sieges) is actively in development for `v0.3.x–v0.6.x`.
+>
+> **Curious how a handheld with no 3D GPU pulls this off?** Read the plain-English breakdown in [**How It Works (No Coding Required)**](docs/HOW_IT_WORKS.md).
 
 ---
 
@@ -70,6 +72,8 @@
 | **660 MHz MIPS32 Core 0** | 4-wave Gerstner physics, 8-ship fleet AI, 24 km world simulation, 3D geometry transform/clip/binning, top bands rasterization, Studio OST `.adp` decode, and crisp `320×240` pixel-art HUD/UI. |
 | **330 MHz Bare-Metal AUX (`COR7`)** | `13.4 KB` bare-metal firmware in 1-cycle `TCSM1` + `16 KB TCSM0` synth/reverb arena (`DMAGP1` + `VPUTLB`). Runs **bit-exact band-split 3D rasterization** in parallel with Core 0 AND synthesizes **22.05 kHz stereo maritime SFX + 24-voice symphonic music** under a `SCHED_IDLE` anti-idle guard. |
 | **197 MHz Vivante GC200 GPU** | Zero-copy external DMA framebuffer upscale (`200×150` / `240×180` / `320×240` → `320×480` IPS) + hardware **9-Tap Gaussian Bloom** for blazing sunset horizons, glowing ship lanterns, lighthouse beams, and cannon muzzle flashes. |
+
+*Want a non-technical tour of how these three chips work together? See [How It Works (In Plain English)](docs/HOW_IT_WORKS.md).*
 
 ---
 
