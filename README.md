@@ -114,11 +114,4 @@ make host
 ./build/spanish-main-host --demo-reel
 ```
 
----
 
-## Roadmap
-
-- **`v0.2.x` (Current — Playable Tech Demo):** Storm-Voxel 3D Engine, 24 km Living Caribbean, Dynamic 24h Weather & Storms, Coral Reefs & Persistent Marine Ecology, 10-Track Studio OST + 24-Voice `COR7` AUX Synth.
-- **`v0.3.x` — Captain's Career & Squadrons:** Named Tavern Officers, Captured Prize Ships sailing alongside you in 3D Squadrons, Governor Contracts, Top-10 Infamous Pirate Bounties, and Dynamic Wars & Blockades.
-- **`v0.4.x` — Exploration & Mystery:** 4-Piece Parchment Treasure Maps, Uncharted Cay Expeditions, Ship Relics, Midnight Smuggling Runs, and Emergent Open-Sea Stories.
-- **`v0.5.x–0.6.x` — Swashbuckling Climax:** Quarterdeck Cutlass Boarding Duels & Live 3D Coastal Fortress Sieges with Port Conquest.
