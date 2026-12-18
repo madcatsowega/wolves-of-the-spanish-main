@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Wolves of the Spanish Main
+Comment=3D Open-World Age-of-Sail Pirate RPG (GC200 + AUX)
+Exec=spanish-main
+Terminal=false
+Type=Application
+StartupNotify=true
+Icon=icon
+Categories=games;
+X-OD-Manual=
+Clock=660
