@@ -874,7 +874,7 @@ void hud_draw_pause(rgb565_t *fb, int w, int h, int stride, const PauseState *ps
     int my = (h - mh) / 2;
     draw_oak_plaque(fb, w, h, stride, mx, my, mw, mh);
     draw_parchment_scroll(fb, w, h, stride, mx + 14, my + 7, mw - 28, 16);
-    draw_text_styled(fb, w, h, stride, mx + 64, my + 12, "CAPTAIN'S PAUSE", sepia, ink_sh);
+    draw_text_styled(fb, w, h, stride, mx + 80, my + 12, "CAPTAIN'S MENU", sepia, ink_sh);
 
     static const char *k_rows[PAUSE_ITEM_COUNT] = {
         "RESUME VOYAGE",

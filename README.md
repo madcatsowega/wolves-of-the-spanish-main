@@ -37,9 +37,9 @@
 | :---: | :---: |
 | ![Hurricane Battle](docs/screenshots/05_hurricane_battle.png) | ![Overworld](docs/screenshots/06_overworld_map.png) |
 
-| 2.5× Crow's Nest Brass Spyglass | Captain's Pause & Audio Switcher |
+| 2.5× Crow's Nest Brass Spyglass | Captain's Menu & Audio Switcher |
 | :---: | :---: |
-| ![Brass Spyglass](docs/screenshots/07_brass_spyglass.png) | ![Captain's Pause](docs/screenshots/08_captains_pause.png) |
+| ![Brass Spyglass](docs/screenshots/07_brass_spyglass.png) | ![Captain's Menu](docs/screenshots/08_captains_pause.png) |
 
 ---
 
@@ -97,7 +97,7 @@ Download one of the two `.opk` packages from the [**Releases**](../../releases) 
 | **X (`SPACE`)** | Cycle Camera *(Chase / Port Aim / Stbd Aim / Free-Look)* | Cycle Ammo / Quick Info |
 | **Y (`LSHIFT`)** | Toggle **2.5× Crow's Nest Brass Spyglass** | Toggle **Full Strategic Parchment Map** |
 | **SELECT (`ESC`)** | Switch to Scrolling Overworld | Drop into 3D Direct-Sail |
-| **START (`RETURN`)** | **Captain's Pause Menu** *(Save, Res, Audio Source/Track, Weather, Bloom)* | **Captain's Pause Menu** |
+| **START (`RETURN`)** | **Captain's Menu** *(Save, Res, Audio Source/Track, Weather, Bloom)* | **Captain's Menu** |
 
 ---
 

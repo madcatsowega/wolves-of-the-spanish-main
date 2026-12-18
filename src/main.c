@@ -323,11 +323,11 @@ static int run_host_showcase(void) {
         bool          force_lightning;
         CamMode       cam_mode;
     } shots[5] = {
-        { WEATHER_TROPICAL_NOON, "build/shot_1_noon.ppm",       6.0f, -11.0f, 27.5f, false, false, CAM_FREELOOK },
-        { WEATHER_GOLDEN_SUNSET, "build/shot_2_sunset.ppm",    12.0f,  -7.0f, 26.5f, true,  false, CAM_FREELOOK },
-        { WEATHER_MOONLIT_NIGHT, "build/shot_3_night.ppm",     -6.0f,  -9.0f, 27.0f, false, false, CAM_FREELOOK },
-        { WEATHER_HURRICANE,     "build/shot_4_hurricane.ppm", 10.0f, -11.0f, 28.0f, true,  true,  CAM_FREELOOK },
-        { WEATHER_GOLDEN_SUNSET, "build/shot_5_stbd_aim.ppm",   0.0f,   0.0f, 25.0f, false, false, CAM_STBD_AIM }
+        { WEATHER_TROPICAL_NOON, "build/shot_1_noon.ppm",       -18.0f, -10.5f, 27.0f, false, false, CAM_FREELOOK },
+        { WEATHER_GOLDEN_SUNSET, "build/shot_2_sunset.ppm",     -16.0f,  -8.0f, 29.0f, true,  false, CAM_FREELOOK },
+        { WEATHER_MOONLIT_NIGHT, "build/shot_3_night.ppm",       32.0f,  -8.5f, 26.5f, false, false, CAM_FREELOOK },
+        { WEATHER_HURRICANE,     "build/shot_4_hurricane.ppm",    6.0f, -12.0f, 31.0f, true,  true,  CAM_FREELOOK },
+        { WEATHER_GOLDEN_SUNSET, "build/shot_5_stbd_aim.ppm",     0.0f,   0.0f, 25.0f, false, false, CAM_STBD_AIM }
     };
 
     for (int i = 0; i < 5; i++) {
@@ -339,7 +339,65 @@ static int run_host_showcase(void) {
         g_cam.orbit_pitch = DEG2RAD_F(shots[i].orbit_pitch_deg);
         g_cam.orbit_dist = shots[i].orbit_dist;
 
-        for (int f = 0; f < 45; f++) {
+        /* Distinct scenic geography & ship choreography per shot (zero ships ramming islands!) */
+        if (i == 0) {
+            /* Tropical Noon: Cruising parallel past a Coral Atoll & Lighthouse with leaping dolphins! */
+            island_init_seeded(v3(-62.0f, 0.0f, 118.0f), 42.0f, DEG2RAD_F(135.0f), 0x167001U, 1, 0, true, true, -1);
+            g_player.pos = v3(0.0f, 0.0f, 0.0f);
+            g_player.yaw = DEG2RAD_F(12.0f);
+            g_ships[1].active = false;
+            g_combat.alive_enemies = 0;
+        } else if (i == 1) {
+            /* Golden Sunset Broadside: Open-sea duel with a Spanish Galleon, distant Twin-Peak island! */
+            island_init_seeded(v3(-105.0f, 0.0f, 165.0f), 48.0f, DEG2RAD_F(140.0f), 0x167002U, 0, 1, true, true, -1);
+            g_player.pos = v3(0.0f, 0.0f, 0.0f);
+            g_player.yaw = DEG2RAD_F(8.0f);
+            ShipStyle sp_st = { PAINT_SPANISH, SAIL_IVORY, false, false };
+            ship_voxel_build(&g_ships[1], SHIP_GALLEON, &sp_st, false);
+            snprintf(g_ships[1].name, sizeof(g_ships[1].name), "SAN FELIPE");
+            g_ships[1].pos = v3(18.0f, 0.0f, 22.0f);
+            g_ships[1].yaw = DEG2RAD_F(10.0f);
+            g_ships[1].active = true;
+            g_combat.alive_enemies = 1;
+        } else if (i == 2) {
+            /* Starlit Night: Glowing lanterns gliding past a Citadel Fortress & sweeping Lighthouse Beam! */
+            island_init_seeded(v3(68.0f, 0.0f, 125.0f), 42.0f, DEG2RAD_F(225.0f), 0x167003U, 3, 2, true, true, -1);
+            g_player.pos = v3(0.0f, 0.0f, 0.0f);
+            g_player.yaw = DEG2RAD_F(-10.0f);
+            g_ships[1].pos = v3(-26.0f, 0.0f, 28.0f);
+            g_ships[1].yaw = DEG2RAD_F(-14.0f);
+            g_ships[1].active = true;
+            g_combat.alive_enemies = 1;
+        } else if (i == 3) {
+            /* TRUE 3-Ship Open-Ocean Hurricane Fleet Battle (Player + Royal Frigate + Spanish Brigantine!) */
+            g_island.visible = false; /* Pure open-ocean tempest -> plenty of tri headroom for 3 full warships! */
+            g_player.pos = v3(0.0f, 0.0f, 0.0f);
+            g_player.yaw = DEG2RAD_F(6.0f);
+
+            ShipStyle rn_st = { PAINT_ROYAL_NAVY, SAIL_IVORY, true, false };
+            ship_voxel_build(&g_ships[1], SHIP_FRIGATE, &rn_st, false);
+            snprintf(g_ships[1].name, sizeof(g_ships[1].name), "HMS RESOLUTE");
+            g_ships[1].pos = v3(19.0f, 0.0f, 17.0f);
+            g_ships[1].yaw = DEG2RAD_F(14.0f);
+            g_ships[1].active = true;
+
+            ShipStyle sp_st = { PAINT_SPANISH, SAIL_WEATHERED, false, false };
+            ship_voxel_build(&g_ships[2], SHIP_BRIGANTINE, &sp_st, false);
+            snprintf(g_ships[2].name, sizeof(g_ships[2].name), "SANTA CRUZ");
+            g_ships[2].pos = v3(-17.0f, 0.0f, 34.0f);
+            g_ships[2].yaw = DEG2RAD_F(-18.0f);
+            g_ships[2].active = true;
+            g_combat.alive_enemies = 2;
+        } else {
+            /* Starboard Broadside Aim Cam over open sunset water */
+            island_init_seeded(v3(135.0f, 0.0f, 40.0f), 40.0f, DEG2RAD_F(260.0f), 0x167004U, 0, 0, true, true, -1);
+            g_player.pos = v3(0.0f, 0.0f, 0.0f);
+            g_player.yaw = DEG2RAD_F(0.0f);
+            g_ships[1].pos = v3(28.0f, 0.0f, 2.0f);
+            g_ships[1].yaw = DEG2RAD_F(4.0f);
+        }
+
+        for (int f = 0; f < 32; f++) {
             ocean_update(0.033f);
             island_update(0.033f);
             ship_voxel_update(&g_player, 0.033f, 0.0f);
@@ -351,21 +409,23 @@ static int run_host_showcase(void) {
 
         if (shots[i].do_broadside) {
             ship_voxel_hit_world(&g_ships[1], v3(g_ships[1].pos.x - 1.4f, g_ships[1].pos.y + 1.8f, g_ships[1].pos.z + 1.5f), v3(1, 0, 0), AMMO_ROUND);
-            ship_voxel_hit_world(&g_ships[1], v3(g_ships[1].pos.x - 1.2f, g_ships[1].pos.y + 3.2f, g_ships[1].pos.z - 2.0f), v3(1, 0, 0), AMMO_CHAIN);
             g_player.reload_stbd = 0.0f;
             fx_fire_broadside(&g_player, true, (i == 3) ? AMMO_CHAIN : AMMO_ROUND);
-            combat_spawn_loot_burst(v3(g_player.pos.x + 8.5f, 0.0f, g_player.pos.z + 12.0f), 2, 100);
-            for (int f = 0; f < 10; f++) {
+            if (i == 3 && g_ships[2].active) {
+                g_ships[2].reload_stbd = 0.0f;
+                fx_fire_broadside(&g_ships[2], true, AMMO_ROUND);
+            }
+            for (int f = 0; f < 9; f++) {
                 ocean_update(0.033f);
                 ship_voxel_update(&g_player, 0.033f, 0.0f);
                 for (int si = 1; si < MAX_SCENE_SHIPS; si++) {
                     if (g_ships[si].active) ship_voxel_update(&g_ships[si], 0.033f, 0.0f);
                 }
                 fx_update(0.033f, g_ships, MAX_SCENE_SHIPS);
-                combat_update_fleet(g_ships, MAX_SCENE_SHIPS, g_island.pos, g_island.radius, 0.033f, NULL, 0);
+                combat_update_fleet(g_ships, MAX_SCENE_SHIPS, g_island.pos, g_island.visible ? g_island.radius : 0.0f, 0.033f, NULL, 0);
             }
         } else {
-            combat_update_fleet(g_ships, MAX_SCENE_SHIPS, g_island.pos, g_island.radius, 0.033f, NULL, 0);
+            combat_update_fleet(g_ships, MAX_SCENE_SHIPS, g_island.pos, g_island.visible ? g_island.radius : 0.0f, 0.033f, NULL, 0);
         }
         if (shots[i].force_lightning) {
             g_weather.lightning_flash = 0.72f;
@@ -426,6 +486,8 @@ static int run_host_showcase(void) {
         hs.aim_cam_side = (g_cam_mode == CAM_PORT_AIM) ? -1 : ((g_cam_mode == CAM_STBD_AIM) ? 1 : 0);
         hs.aim_range_m = (int)(ship_voxel_get_gun_range(&g_player) + 0.5f);
         hs.alive_enemies = g_combat.alive_enemies;
+        static const float shot_hrs[5] = { 12.5f, 17.8f, 23.2f, 15.4f, 17.6f };
+        hs.time_of_day = shot_hrs[i];
         hs.weather_label = weather_name(shots[i].preset);
         hs.toast_msg = shots[i].do_broadside ? "BROADSIDE HIT!" : "";
 
@@ -506,7 +568,7 @@ static int run_host_showcase(void) {
     hs8.player_hp_pct = 100; hs8.player_crew = 46; hs8.port_name = "PORT ROYAL";
     hs8.reload_port_frac = 1.0f; hs8.reload_stbd_frac = 1.0f;
     display_host_save_ppm(&g_disp, "build/shot_9_pause.ppm", g_weather.bloom_strength, hud_draw_native, &hs8);
-    printf("Rendered build/shot_9_pause.ppm   | Proper START Captain's Pause Menu\n");
+    printf("Rendered build/shot_9_pause.ppm   | Proper START Captain's Menu\n");
 
     display_shutdown(&g_disp);
     return 0;
@@ -548,18 +610,38 @@ static int run_host_demo_reel(void) {
         display_host_save_ppm(&g_disp, path, g_weather.bloom_strength, hud_draw_title, &ts);
     }
 
-    /* Clip 2 (54 frames = 2.7s): 3D Broadside Naval Action at Golden Sunset w/ Gunsmoke, Splashes & Dolphins! */
+    /* Clip 2 (54 frames = 2.7s): Open-Sea Golden Sunset Fleet Battle (distant port horizon, ZERO beaching!) */
     init_world();
     weather_set_preset(WEATHER_GOLDEN_SUNSET, true);
+    /* Place scenic lighthouse/fort island far off port horizon so ships sail in wide-open deep water! */
+    island_init_seeded(v3(-105.0f, 0.0f, 175.0f), 46.0f, DEG2RAD_F(135.0f), 0x167002U, 0, 1, true, true, -1);
+    g_player.pos = v3(0.0f, 0.0f, 0.0f);
+    g_player.yaw = DEG2RAD_F(8.0f);
+    ShipStyle rn_r = { PAINT_ROYAL_NAVY, SAIL_IVORY, true, false };
+    ship_voxel_build(&g_ships[1], SHIP_FRIGATE, &rn_r, false);
+    snprintf(g_ships[1].name, sizeof(g_ships[1].name), "HMS RESOLUTE");
+    g_ships[1].pos = v3(20.0f, 0.0f, 16.0f);
+    g_ships[1].yaw = DEG2RAD_F(10.0f);
+    g_ships[1].active = true;
+
+    ShipStyle sp_r = { PAINT_SPANISH, SAIL_WEATHERED, false, false };
+    ship_voxel_build(&g_ships[2], SHIP_BRIGANTINE, &sp_r, false);
+    snprintf(g_ships[2].name, sizeof(g_ships[2].name), "SANTA CRUZ");
+    g_ships[2].pos = v3(-18.0f, 0.0f, 34.0f);
+    g_ships[2].yaw = DEG2RAD_F(2.0f);
+    g_ships[2].active = true;
+    g_combat.alive_enemies = 2;
+
     g_cam_mode = CAM_FREELOOK; g_cam.free_look = true;
-    g_cam.orbit_yaw = DEG2RAD_F(-8.0f);
-    g_cam.orbit_pitch = DEG2RAD_F(-8.5f);
-    g_cam.orbit_dist = 26.0f;
-    for (int f = 0; f < 25; f++) {
+    g_cam.orbit_yaw = DEG2RAD_F(-16.0f);
+    g_cam.orbit_pitch = DEG2RAD_F(-9.5f);
+    g_cam.orbit_dist = 28.5f;
+    for (int f = 0; f < 18; f++) {
         ocean_update(0.04f);
         island_update(0.04f);
         ship_voxel_update(&g_player, 0.04f, 0.0f);
         ship_voxel_update(&g_ships[1], 0.04f, 0.0f);
+        ship_voxel_update(&g_ships[2], 0.04f, 0.0f);
     }
     for (int f = 0; f < 54; f++) {
         if (f == 8) {
@@ -570,15 +652,19 @@ static int run_host_demo_reel(void) {
                 v3(g_ships[1].pos.x - 1.2f, g_ships[1].pos.y + 2.0f, g_ships[1].pos.z + 1.0f),
                 v3(1, 0, 0), AMMO_ROUND);
         }
-        if (f == 30) {
+        if (f == 28) {
+            fx_fire_broadside(&g_ships[2], true, AMMO_ROUND);
+        }
+        if (f == 34) {
             fx_fire_broadside(&g_ships[1], false, AMMO_ROUND);
         }
         ocean_update(0.05f);
         island_update(0.05f);
-        ship_voxel_update(&g_player, 0.05f, 0.05f);
-        ship_voxel_update(&g_ships[1], 0.05f, -0.08f);
+        ship_voxel_update(&g_player, 0.05f, 0.03f);
+        ship_voxel_update(&g_ships[1], 0.05f, -0.04f);
+        ship_voxel_update(&g_ships[2], 0.05f, 0.05f);
         fx_update(0.05f, g_ships, MAX_SCENE_SHIPS);
-        g_cam.orbit_yaw += 0.014f;
+        g_cam.orbit_yaw += 0.012f;
         update_camera(0.05f);
         R3DTarget rt;
         render_scene(&rt, NULL, false);
@@ -599,22 +685,23 @@ static int run_host_demo_reel(void) {
         hs.reload_stbd_frac = clampf(1.0f - g_player.reload_stbd / g_player.base_reload_s, 0.0f, 1.0f);
         hs.in_arc_stbd = true;
         hs.gold = 650;
-        hs.alive_enemies = 1;
+        hs.alive_enemies = 2;
         hs.enemy_name = g_ships[1].name;
-        hs.port_name = "PORT ROYAL";
+        hs.port_name = "CARIBBEAN SEA";
         hs.toast_msg = (f >= 22 && f <= 42) ? "BROADSIDE HIT!" : "";
         snprintf(path, sizeof(path), "build/reel/frame_%03d.ppm", fidx++);
         display_host_save_ppm(&g_disp, path, g_weather.bloom_strength, hud_draw_native, &hs);
     }
 
-    /* Clip 3 (30 frames = 1.5s): Vivid 24km Scrolling Top-Down Overworld Sailing! */
+    /* Clip 3 (30 frames = 1.5s): Smooth Open-Strait Overworld Sailing past Tortuga & Port-au-Prince (ZERO collision!) */
     world_init(0, &g_player);
     world_ui_init();
-    g_world.px = g_world.ports[1].x - 240.0f;
-    g_world.pz = g_world.ports[1].z - 360.0f;
-    g_world.pyaw = DEG2RAD_F(28.0f);
+    /* Open Windward Strait south of Tortuga (13850, 10200), sailing cleanly East-Southeast between the islands! */
+    g_world.px = g_world.ports[1].x - 380.0f;
+    g_world.pz = g_world.ports[1].z - 420.0f;
+    g_world.pyaw = DEG2RAD_F(96.0f);
     for (int f = 0; f < 30; f++) {
-        world_update_sim(0.05f, 38.0f, 0.12f, 1.0f, true, &g_player);
+        world_update_sim(0.05f, 38.0f, 0.0f, 1.0f, true, &g_player);
         world_ui_tick(0.05f);
         world_ui_record_wake(0.05f);
         g_world_ui.nearest_port  = world_find_nearest_port(g_world.px, g_world.pz, 12000.0f, &g_world_ui.nearest_port_dist);
@@ -1107,7 +1194,7 @@ int main(int argc, char **argv) {
                         }
                         break;
                     case SDLK_RETURN:
-                        /* START: Proper Captain's Pause Menu! */
+                        /* START: Proper Captain's Menu! */
                         g_spyglass_on = false;
                         pause_st.open = true;
                         pause_st.cursor = 0;
