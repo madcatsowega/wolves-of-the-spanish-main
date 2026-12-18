@@ -1923,7 +1923,7 @@ void ship_voxel_render(R3DTarget *t, const Camera3D *cam, const VoxelShip *s) {
                         v[k].b = clampf(bl, 0.0f, 255.0f);
                     }
 
-                    r3d_draw_quad_gouraud(t, cam, v[0], v[1], v[2], v[3], true);
+                    r3d_draw_quad_gouraud_ptr(t, cam, v, true);
 
                     if ((mat == MAT_CABIN_GLASS && g_weather.lanterns_on) || mat == MAT_BURNING_EMBER) {
                         float vz = (v[0].view.z + v[2].view.z) * 0.5f;

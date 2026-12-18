@@ -866,6 +866,24 @@ int main(int argc, char **argv) {
     int tris_acc = 0;
     char spy_title[44] = {0}, spy_sub[44] = {0};
 
+    /* True Triple-Buffered Tri-Core Ping-Pong Pipeline state (Core 0 + 330 MHz AUX + 197 MHz GC200!) */
+    int      pipe_fb_slot    = 0;
+    int      pipe_dl_slot    = 0;
+    bool     pipe_has_aux    = false;
+    int      pipe_split      = 0; /* 0 = AUX rasterizes 100% of frame while Core 0 builds next frame! */
+    int      pipe_imbalance  = 0;
+    int      pipe_last_bands = 0;
+    int      prev_fb_slot    = 0;
+    int      prev_w          = 0;
+    int      prev_h          = 0;
+    float    prev_bloom      = 0.0f;
+    HudState prev_hs;
+    char     prev_enemy_name[32] = {0};
+    char     prev_toast[64]      = {0};
+    char     prev_spy_t[44]      = {0};
+    char     prev_spy_s[44]      = {0};
+    memset(&prev_hs, 0, sizeof(prev_hs));
+
     while (running) {
         Uint32 now = SDL_GetTicks();
         float dt = (float)(now - last_ticks) * 0.001f;
@@ -1257,6 +1275,17 @@ int main(int argc, char **argv) {
         pause_st.vals[8] = ""; pause_st.vals[9] = "";
         g_world_ui.pause_overlay = pause_st.open ? &pause_st : NULL;
 
+        /* Drain async tri-core pipeline cleanly before any non-3D UI or Pause state */
+        if (g_state != STATE_SEA_3D || pause_st.open) {
+            if (pipe_has_aux) {
+                aux_bridge_wait_gfx();
+                display_present_wait_idle();
+                pipe_has_aux = false;
+                aux_bridge_select_slot(0, 0);
+                display_select_slot(&g_disp, 0);
+            }
+        }
+
         /* ==================== STATE 0: LIVE 3D ANIMATED TITLE SCREEN ==================== */
         if (g_state == STATE_TITLE) {
             weather_update_dynamic(dt, 17.75f, 0.0f, g_world.wind_yaw, weather_lock);
@@ -1511,9 +1540,17 @@ int main(int argc, char **argv) {
             music_update_context(mctx);
         }
 
+        bool use_pipe = (use_aux && g_aux_bridge.hw_active && g_disp.use_gc200 && !pause_st.open);
         double t_start = mono_ms();
         R3DTarget rt;
-        render_scene(&rt, bench_frames > 0 ? &prof : NULL, use_aux);
+        int sky_bot = 0;
+        if (use_pipe) {
+            aux_bridge_select_slot(pipe_fb_slot, pipe_dl_slot);
+            display_select_slot(&g_disp, pipe_fb_slot);
+            sky_bot = build_scene_dl(&rt, bench_frames > 0 ? &prof : NULL);
+        } else {
+            render_scene(&rt, bench_frames > 0 ? &prof : NULL, use_aux);
+        }
         double t_cpu = mono_ms() - t_start;
 
         float inst_fps = (dt > 0.001f) ? (1.0f / dt) : 60.0f;
@@ -1524,7 +1561,7 @@ int main(int argc, char **argv) {
         const VoxelShip *tgt = (g_combat.target_idx >= 1 && g_combat.target_idx < MAX_SCENE_SHIPS && g_ships[g_combat.target_idx].active)
                              ? &g_ships[g_combat.target_idx] : &g_ships[1];
         hs.fps = fps_smooth;
-        hs.frame_ms = (float)t_cpu + g_disp.last_gpu_ms;
+        hs.frame_ms = use_pipe ? (float)t_cpu : ((float)t_cpu + g_disp.last_gpu_ms);
         hs.gpu_ms = g_disp.last_gpu_ms;
         hs.tris = rt.tris_drawn;
         hs.render_w = g_disp.render_w;
@@ -1585,29 +1622,140 @@ int main(int argc, char **argv) {
         hs.toast_msg      = (g_toast_timer > 0.0f) ? g_toast : "";
 
         double tp0 = mono_ms();
-        display_present(&g_disp, g_weather.bloom_strength, hud_draw_native, &hs);
-        double tp1 = mono_ms();
+        if (use_pipe) {
+            int num_bands = (rt.h + (int)CORSAIR_BAND_H - 1) / (int)CORSAIR_BAND_H;
+            if (num_bands > (int)CORSAIR_MAX_BANDS) num_bands = (int)CORSAIR_MAX_BANDS;
+            if (pipe_last_bands != num_bands) {
+                pipe_split = 0;
+                pipe_imbalance = 0;
+                pipe_last_bands = num_bands;
+            }
+            int max_psplit = (num_bands * 50) / 100;
+            int cur_split = clampi(pipe_split, 0, max_psplit);
+            g_aux_bridge.split_band = cur_split;
 
-        if (bench_frames > 0) {
-            gpu_acc += g_disp.last_gpu_ms;
-            present_acc += (tp1 - tp0);
-            tris_acc += rt.tris_drawn;
-            frame_idx++;
-            if (frame_idx >= bench_frames) {
-                double tot = mono_ms() - bench_t0;
-                double nf = (double)frame_idx;
-                printf("BENCH %dx%d aux=%d gc200=%d split=%d frames=%d avg=%.2fms (%.2f FPS) tris=%d\n",
-                       g_disp.render_w, g_disp.render_h, (use_aux && g_aux_bridge.hw_active) ? 1 : 0,
-                       g_disp.use_gc200 ? 1 : 0, g_aux_bridge.split_band,
-                       frame_idx, tot / nf, (nf * 1000.0) / tot, tris_acc / frame_idx);
-                printf("  BREAKDOWN (ms/f): sky=%.2f geom=%.2f rast=%.2f (aux_wait=%.2f) gpu=%.2f present=%.2f\n",
-                       prof.sky_ms / nf, prof.geom_ms / nf, prof.rast_ms / nf,
-                       prof.aux_wait_ms / nf, gpu_acc / nf, present_acc / nf);
-                running = false;
+            rgb565_t deep565 = rgb565_pack((int)g_weather.water_deep.x,
+                                           (int)g_weather.water_deep.y,
+                                           (int)g_weather.water_deep.z);
+            int sp_r = (int)g_weather.water_spec_col.x;
+            int sp_g = (int)g_weather.water_spec_col.y;
+            int sp_b = (int)g_weather.water_spec_col.z;
+            int fm_r = (int)g_weather.water_foam.x;
+            int fm_g = (int)g_weather.water_foam.y;
+            int fm_b = (int)g_weather.water_foam.z;
+            uint32_t spec_rgb = ((uint32_t)clampi(sp_r, 0, 255) << 16) |
+                                ((uint32_t)clampi(sp_g, 0, 255) << 8)  |
+                                ((uint32_t)clampi(sp_b, 0, 255));
+            uint32_t foam_rgb = ((uint32_t)clampi(fm_r, 0, 255) << 16) |
+                                ((uint32_t)clampi(fm_g, 0, 255) << 8)  |
+                                ((uint32_t)clampi(fm_b, 0, 255));
+
+            double tr0 = mono_ms();
+            /* If AUX needed help on heavy frames, Core 0 rasterizes top cur_split bands of Frame N now! */
+            if (cur_split > 0) {
+                r3d_raster_bands_core0(&rt, 0, cur_split, sky_bot, deep565,
+                                       sp_r, sp_g, sp_b, fm_r, fm_g, fm_b);
+                int c0_rows = cur_split * (int)CORSAIR_BAND_H;
+                if (c0_rows > rt.h) c0_rows = rt.h;
+                aux_bridge_flush_core0_rows(pipe_fb_slot, rt.stride * 2, c0_rows);
+            }
+
+            /* Wait for AUX to finish Frame N-1 (overlapped behind Frame N sky+geom!) */
+            if (pipe_has_aux) {
+                aux_bridge_wait_gfx();
+                float wms = g_aux_bridge.last_aux_wait_ms;
+                if (bench_frames > 0) prof.aux_wait_ms += wms;
+                if (wms > 3.0f && cur_split < max_psplit) {
+                    if (++pipe_imbalance >= 3) { pipe_split = cur_split + 1; pipe_imbalance = 0; }
+                } else if (wms < 0.35f && cur_split > 0) {
+                    if (--pipe_imbalance <= -4) { pipe_split = cur_split - 1; pipe_imbalance = 0; }
+                } else {
+                    pipe_imbalance = 0;
+                }
+            }
+            if (bench_frames > 0) prof.rast_ms += mono_ms() - tr0;
+
+            /* Kick 197 MHz GC200 + HUD + Flip asynchronously on completed Frame N-1! */
+            double tpres0 = mono_ms();
+            if (pipe_has_aux) {
+                display_present_async_3d(&g_disp, prev_fb_slot, prev_w, prev_h, prev_bloom, &prev_hs);
+            }
+            double tpres1 = mono_ms();
+
+            /* Immediately kick 330 MHz AUX on Frame N bands [cur_split .. num_bands)! */
+            aux_bridge_kick_gfx(rt.w, rt.h, rt.stride * 2,
+                                cur_split, num_bands, sky_bot,
+                                deep565, spec_rgb, foam_rgb,
+                                rt.band_counts, rt.dl_count);
+
+            /* Stash Frame N metadata for presentation on Frame N+1 */
+            prev_fb_slot = pipe_fb_slot;
+            prev_w       = rt.w;
+            prev_h       = rt.h;
+            prev_bloom   = g_weather.bloom_strength;
+            prev_hs      = hs;
+            snprintf(prev_enemy_name, sizeof(prev_enemy_name), "%s", hs.enemy_name ? hs.enemy_name : "");
+            snprintf(prev_toast,      sizeof(prev_toast),      "%s", hs.toast_msg  ? hs.toast_msg  : "");
+            snprintf(prev_spy_t,      sizeof(prev_spy_t),      "%s", hs.spyglass_title ? hs.spyglass_title : "");
+            snprintf(prev_spy_s,      sizeof(prev_spy_s),      "%s", hs.spyglass_sub   ? hs.spyglass_sub   : "");
+            prev_hs.enemy_name     = prev_enemy_name;
+            prev_hs.toast_msg      = prev_toast;
+            prev_hs.spyglass_title = prev_spy_t;
+            prev_hs.spyglass_sub   = prev_spy_s;
+            pipe_has_aux = true;
+
+            pipe_fb_slot = (pipe_fb_slot + 1) % AUX_FB_SLOTS;
+            pipe_dl_slot = (pipe_dl_slot + 1) % AUX_DL_SLOTS;
+            tp0 = tpres0;
+            double tp1 = tpres1;
+            if (bench_frames > 0) {
+                gpu_acc += g_disp.last_gpu_ms;
+                present_acc += (tp1 - tp0);
+                tris_acc += rt.tris_drawn;
+                frame_idx++;
+                if (frame_idx >= bench_frames) {
+                    aux_bridge_wait_gfx();
+                    display_present_wait_idle();
+                    pipe_has_aux = false;
+                    double tot = mono_ms() - bench_t0;
+                    double nf = (double)frame_idx;
+                    printf("BENCH %dx%d aux=%d gc200=%d pipe=1 split=%d frames=%d avg=%.2fms (%.2f FPS) tris=%d\n",
+                           g_disp.render_w, g_disp.render_h, 1, 1, g_aux_bridge.split_band,
+                           frame_idx, tot / nf, (nf * 1000.0) / tot, tris_acc / frame_idx);
+                    printf("  BREAKDOWN (ms/f): sky=%.2f geom=%.2f rast=%.2f (aux_wait=%.2f) gpu=%.2f pres_wait=%.2f\n",
+                           prof.sky_ms / nf, prof.geom_ms / nf, prof.rast_ms / nf,
+                           prof.aux_wait_ms / nf, gpu_acc / nf, present_acc / nf);
+                    running = false;
+                }
+            }
+        } else {
+            display_present(&g_disp, g_weather.bloom_strength, hud_draw_native, &hs);
+            double tp1 = mono_ms();
+            if (bench_frames > 0) {
+                gpu_acc += g_disp.last_gpu_ms;
+                present_acc += (tp1 - tp0);
+                tris_acc += rt.tris_drawn;
+                frame_idx++;
+                if (frame_idx >= bench_frames) {
+                    double tot = mono_ms() - bench_t0;
+                    double nf = (double)frame_idx;
+                    printf("BENCH %dx%d aux=%d gc200=%d pipe=0 split=%d frames=%d avg=%.2fms (%.2f FPS) tris=%d\n",
+                           g_disp.render_w, g_disp.render_h, (use_aux && g_aux_bridge.hw_active) ? 1 : 0,
+                           g_disp.use_gc200 ? 1 : 0, g_aux_bridge.split_band,
+                           frame_idx, tot / nf, (nf * 1000.0) / tot, tris_acc / frame_idx);
+                    printf("  BREAKDOWN (ms/f): sky=%.2f geom=%.2f rast=%.2f (aux_wait=%.2f) gpu=%.2f present=%.2f\n",
+                           prof.sky_ms / nf, prof.geom_ms / nf, prof.rast_ms / nf,
+                           prof.aux_wait_ms / nf, gpu_acc / nf, present_acc / nf);
+                    running = false;
+                }
             }
         }
     }
 
+    if (pipe_has_aux) {
+        aux_bridge_wait_gfx();
+        display_present_wait_idle();
+    }
     display_shutdown(&g_disp);
     aux_bridge_shutdown();
     return 0;

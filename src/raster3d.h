@@ -58,14 +58,21 @@ void r3d_bloom_add_disc(R3DTarget *t, float sx, float sy, float radius_px,
 void r3d_draw_tri_gouraud(R3DTarget *t, const Camera3D *cam,
                           R3DVert v0, R3DVert v1, R3DVert v2, bool cull_backface);
 
-/* Fast path for voxel quads: projects 4 verts once instead of 6! */
+/* Fast path for voxel quads: projects 4 verts once instead of 6 (zero struct-copy pointer API)! */
 void r3d_draw_quad_gouraud(R3DTarget *t, const Camera3D *cam,
                            R3DVert v0, R3DVert v1, R3DVert v2, R3DVert v3, bool cull_backface);
+void r3d_draw_quad_gouraud_ptr(R3DTarget *t, const Camera3D *cam,
+                               R3DVert *v, bool cull_backface);
 
 void r3d_draw_tri_water(R3DTarget *t, const Camera3D *cam,
                         R3DVert v0, R3DVert v1, R3DVert v2,
                         float tex_scroll_u, float tex_scroll_v,
                         int spec_r, int spec_g, int spec_b);
+
+/* Zero-copy pre-projected fast paths for shared-vertex ocean grids (1/z computed ONCE per grid vertex!) */
+void r3d_draw_tri_gouraud_proj(R3DTarget *t, const R3DVert *v0, const R3DVert *v1, const R3DVert *v2, bool cull_backface);
+void r3d_draw_tri_water_proj(R3DTarget *t, const R3DVert *v0, const R3DVert *v1, const R3DVert *v2,
+                             float tex_scroll_u, float tex_scroll_v);
 
 void r3d_draw_tri_alpha(R3DTarget *t, const Camera3D *cam,
                         R3DVert v0, R3DVert v1, R3DVert v2,

@@ -92,8 +92,8 @@ void ocean_sample_gerstner(float wx, float wz, Vec3 *out_pos, Vec3 *out_norm, fl
         const GerstnerWave *w = &k_waves[i];
         float a = w->amp * scale;
         float phase = w->k * (w->dx * wx + w->dz * wz) + w->speed * t;
-        float s = fsin(phase);
-        float c = fcos(phase);
+        float s, c;
+        fsincos(phase, &s, &c);
 
         float qa = w->steep * a;
         px += w->dx * qa * c;
@@ -213,54 +213,82 @@ int ocean_render_sky(R3DTarget *t, const Camera3D *cam) {
         Vec3 r_step4 = v3_scale(r_step, 4.0f);
         float inv_rl_row = inv_ray_mid;
 
+        /* Hoist linear per-step sky invariants out of the 4-px horizontal loop! */
+        float sun_dot = (ray_left.x * g_weather.sun_dir.x +
+                         ray_left.y * g_weather.sun_dir.y +
+                         ray_left.z * g_weather.sun_dir.z) * inv_rl_row;
+        float sun_dot_step = (r_step4.x * g_weather.sun_dir.x +
+                              r_step4.y * g_weather.sun_dir.y +
+                              r_step4.z * g_weather.sun_dir.z) * inv_rl_row;
+        float mie_row_k = (0.28f + 0.55f * (1.0f - elev_clamped)) *
+                          ((g_weather.sun_disc_size < 0.1f) ? 0.22f : 1.0f);
+
+        bool do_clouds = (g_weather.cloud_cover > 0.05f && cloud_fade > 0.01f);
+        float c_scale = cloud_inv_y * 0.48f;
+        float cu = ray_left.x * c_scale + cloud_drift * 0.42f;
+        float cv = ray_left.z * c_scale + cloud_drift * 0.20f;
+        float dcu = r_step4.x * c_scale;
+        float dcv = r_step4.z * c_scale;
+        float belt = 0.06f * (1.0f - fabsf(elev_clamped - 0.28f) * 2.2f);
+        if (belt < 0.0f) belt = 0.0f;
+        float thresh = 1.00f - g_weather.cloud_cover * 0.76f;
+        float storm_dark = 1.0f - g_weather.rain_amount * 0.34f;
+        float csh_r = g_weather.cloud_shadow_col.x * storm_dark;
+        float csh_g = g_weather.cloud_shadow_col.y * storm_dark;
+        float csh_b = g_weather.cloud_shadow_col.z * (0.94f + 0.06f * storm_dark);
+        float clit_dr = g_weather.cloud_lit_col.x - csh_r;
+        float clit_dg = g_weather.cloud_lit_col.y - csh_g;
+        float clit_db = g_weather.cloud_lit_col.z - csh_b;
+
+        bool do_mw = (g_weather.star_intensity > 0.25f && elev_clamped > 0.14f);
+        float mw_axis = (ray_left.x * 0.58f - ray_left.z * 0.52f + ray_left.y * 0.62f) * inv_rl_row - 0.18f;
+        float mw_step = (r_step4.x * 0.58f - r_step4.z * 0.52f + r_step4.y * 0.62f) * inv_rl_row;
+        float mw_base_a = g_weather.star_intensity * (1.0f - g_weather.cloud_cover * 0.85f) * 0.26f;
+        float fl_row = (flash > 0.01f) ? (flash * (0.45f + 0.40f * elev_clamped)) : 0.0f;
+
+        int b0_rb[4], b0_g[4], b1_rb[4], b1_g[4];
+        for (int bi = 0; bi < 4; bi++) {
+            b0_rb[bi] = ((int)bayer0[bi] >> 1) - 4;
+            b0_g[bi]  = ((int)bayer0[bi] >> 2) - 2;
+            b1_rb[bi] = ((int)bayer1[bi] >> 1) - 4;
+            b1_g[bi]  = ((int)bayer1[bi] >> 2) - 2;
+        }
+
         int prev_r = (int)base_col.x, prev_g = (int)base_col.y, prev_b = (int)base_col.z;
         for (int x = 0; x <= w; x += 4) {
             float r = base_col.x, g = base_col.y, b = base_col.z;
 
-            float sun_dot = (cur_ray.x * g_weather.sun_dir.x +
-                             cur_ray.y * g_weather.sun_dir.y +
-                             cur_ray.z * g_weather.sun_dir.z) * inv_rl_row;
             if (sun_dot > 0.35f) {
                 float sd = (sun_dot - 0.35f) * (1.0f / 0.65f);
                 if (sd > 1.0f) sd = 1.0f;
-                float mie = sd * sd * (0.28f + 0.55f * (1.0f - elev_clamped));
-                if (g_weather.sun_disc_size < 0.1f) mie *= 0.22f;
+                float mie = sd * sd * mie_row_k;
                 r += (g_weather.sun_glow_col.x - r) * mie;
                 g += (g_weather.sun_glow_col.y - g) * mie;
                 b += (g_weather.sun_glow_col.z - b) * mie;
             }
 
-            if (g_weather.cloud_cover > 0.05f && cloud_fade > 0.01f) {
-                float cu = cur_ray.x * cloud_inv_y * 0.48f + cloud_drift * 0.42f;
-                float cv = cur_ray.z * cloud_inv_y * 0.48f + cloud_drift * 0.20f;
+            if (do_clouds) {
                 /* 3-octave sculpted cumulus cloud banks with domain warp & puffy cauliflower tops */
                 float warp = fsin(cu * 1.1f - cv * 0.9f) * 0.45f;
                 float n1 = fsin((cu + warp) * 1.75f + cv * 0.65f) * fcos((cv - warp) * 1.45f - cu * 0.55f);
                 float n2 = fsin(cu * 3.7f - cv * 2.9f + 1.4f + warp) * 0.42f;
                 float n3 = fcos(cu * 7.2f + cv * 5.8f - cloud_drift * 0.6f) * 0.18f;
-                float dens = (n1 * 0.92f + n2 + n3) * 0.48f + 0.50f;
-                /* Slightly denser cumulus belt at mid-low horizon, thinning gracefully toward zenith */
-                float belt = 0.06f * (1.0f - fabsf(elev_clamped - 0.28f) * 2.2f);
-                if (belt > 0.0f) dens += belt;
-                float thresh = 1.00f - g_weather.cloud_cover * 0.76f;
+                float dens = (n1 * 0.92f + n2 + n3) * 0.48f + 0.50f + belt;
                 if (dens > thresh) {
                     float depth = dens - thresh;
                     float c_alpha = clampf(depth * 2.85f, 0.0f, 0.93f) * cloud_fade;
-                    /* Dramatic cloud shading: bright sunlit billowy tops, cool shadowed undersides, silver-lining rim! */
                     float top_hi = clampf(n2 * 0.85f + n3 * 1.2f + 0.36f, 0.0f, 1.0f);
                     float sun_lit = clampf(0.28f + sun_dot * 0.52f + top_hi * 0.42f - depth * 0.35f, 0.0f, 1.0f);
-                    /* Darken undersides into brooding thunderheads during storms */
-                    float storm_dark = 1.0f - g_weather.rain_amount * 0.34f;
-                    float cr = lerpf(g_weather.cloud_shadow_col.x * storm_dark, g_weather.cloud_lit_col.x, sun_lit);
-                    float cg = lerpf(g_weather.cloud_shadow_col.y * storm_dark, g_weather.cloud_lit_col.y, sun_lit);
-                    float cb = lerpf(g_weather.cloud_shadow_col.z * (0.94f + 0.06f * storm_dark), g_weather.cloud_lit_col.z, sun_lit);
-                    /* Radiant golden/silver cloud-edge backlighting near the sun! */
+                    float cr = csh_r + clit_dr * sun_lit;
+                    float cg = csh_g + clit_dg * sun_lit;
+                    float cb = csh_b + clit_db * sun_lit;
                     if (sun_dot > 0.68f && depth < 0.24f) {
                         float edge = (1.0f - depth * 4.1f) * ((sun_dot - 0.68f) * 3.1f);
                         if (edge > 0.75f) edge = 0.75f;
-                        cr += (g_weather.sun_glow_col.x - cr) * edge * 0.65f;
-                        cg += (g_weather.sun_glow_col.y - cg) * edge * 0.65f;
-                        cb += (g_weather.sun_glow_col.z - cb) * edge * 0.65f;
+                        float es = edge * 0.65f;
+                        cr += (g_weather.sun_glow_col.x - cr) * es;
+                        cg += (g_weather.sun_glow_col.y - cg) * es;
+                        cb += (g_weather.sun_glow_col.z - cb) * es;
                     }
                     r += (cr - r) * c_alpha;
                     g += (cg - g) * c_alpha;
@@ -268,25 +296,22 @@ int ocean_render_sky(R3DTarget *t, const Camera3D *cam) {
                 }
             }
 
-            /* Subtle diagonal Milky Way lavender-indigo stardust ribbon on clear tropical nights! */
-            if (g_weather.star_intensity > 0.25f && elev_clamped > 0.14f) {
-                float mw_axis = cur_ray.x * 0.58f - cur_ray.z * 0.52f + cur_ray.y * 0.62f;
-                float mw_d = fabsf(mw_axis * inv_rl_row - 0.18f);
+            if (do_mw) {
+                float mw_d = fabsf(mw_axis);
                 if (mw_d < 0.24f) {
-                    float mw = (1.0f - mw_d * (1.0f / 0.24f));
+                    float mw = 1.0f - mw_d * (1.0f / 0.24f);
                     float wisps = 0.65f + 0.35f * fsin((cur_ray.x + cur_ray.z) * inv_rl_row * 14.0f);
-                    float mw_a = mw * mw * wisps * g_weather.star_intensity * (1.0f - g_weather.cloud_cover * 0.85f) * 0.26f;
+                    float mw_a = mw * mw * wisps * mw_base_a;
                     r += (132.0f - r) * mw_a;
                     g += (148.0f - g) * mw_a;
                     b += (208.0f - b) * mw_a;
                 }
             }
 
-            if (flash > 0.01f) {
-                float fl = flash * (0.45f + 0.40f * elev_clamped);
-                r += (235.0f - r) * fl;
-                g += (245.0f - g) * fl;
-                b += (255.0f - b) * fl;
+            if (fl_row > 0.0f) {
+                r += (235.0f - r) * fl_row;
+                g += (245.0f - g) * fl_row;
+                b += (255.0f - b) * fl_row;
             }
 
             int nr = (int)r, ng = (int)g, nb = (int)b;
@@ -298,30 +323,36 @@ int ocean_render_sky(R3DTarget *t, const Camera3D *cam) {
                 int db = (nb - prev_b) >> 2;
                 int cr = prev_r, cg = prev_g, cb = prev_b;
                 for (int px = x0; px < x1; px++) {
-                    int d0 = (int)bayer0[px & 3];
-                    int ri = cr + (d0 >> 1) - 4;
-                    int gi = cg + (d0 >> 2) - 2;
-                    int bi = cb + (d0 >> 1) - 4;
-                    if ((unsigned)ri > 255U) ri = (ri < 0) ? 0 : 255;
-                    if ((unsigned)gi > 255U) gi = (gi < 0) ? 0 : 255;
-                    if ((unsigned)bi > 255U) bi = (bi < 0) ? 0 : 255;
+                    int bidx = px & 3;
+                    int ri = cr + b0_rb[bidx];
+                    int gi = cg + b0_g[bidx];
+                    int bi = cb + b0_rb[bidx];
+                    if (__builtin_expect((unsigned)(ri | gi | bi) > 255U, 0)) {
+                        if ((unsigned)ri > 255U) ri = (ri < 0) ? 0 : 255;
+                        if ((unsigned)gi > 255U) gi = (gi < 0) ? 0 : 255;
+                        if ((unsigned)bi > 255U) bi = (bi < 0) ? 0 : 255;
+                    }
                     row0[px] = (rgb565_t)(((ri & 0xF8) << 8) | ((gi & 0xFC) << 3) | (bi >> 3));
                     if (row1) {
-                        int d1 = (int)bayer1[px & 3];
-                        int r1 = cr + (d1 >> 1) - 4;
-                        int g1 = cg + (d1 >> 2) - 2;
-                        int b1 = cb + (d1 >> 1) - 4;
-                        if ((unsigned)r1 > 255U) r1 = (r1 < 0) ? 0 : 255;
-                        if ((unsigned)g1 > 255U) g1 = (g1 < 0) ? 0 : 255;
-                        if ((unsigned)b1 > 255U) b1 = (b1 < 0) ? 0 : 255;
+                        int r1 = cr + b1_rb[bidx];
+                        int g1 = cg + b1_g[bidx];
+                        int b1 = cb + b1_rb[bidx];
+                        if (__builtin_expect((unsigned)(r1 | g1 | b1) > 255U, 0)) {
+                            if ((unsigned)r1 > 255U) r1 = (r1 < 0) ? 0 : 255;
+                            if ((unsigned)g1 > 255U) g1 = (g1 < 0) ? 0 : 255;
+                            if ((unsigned)b1 > 255U) b1 = (b1 < 0) ? 0 : 255;
+                        }
                         row1[px] = (rgb565_t)(((r1 & 0xF8) << 8) | ((g1 & 0xFC) << 3) | (b1 >> 3));
                     }
                     cr += dr; cg += dg; cb += db;
                 }
             }
             prev_r = nr; prev_g = ng; prev_b = nb;
+            sun_dot += sun_dot_step;
+            cu += dcu;
+            cv += dcv;
+            mw_axis += mw_step;
             cur_ray.x += r_step4.x;
-            cur_ray.y += r_step4.y;
             cur_ray.z += r_step4.z;
         }
 
@@ -511,29 +542,100 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
     ring_dist[OCEAN_RINGS] = 1750.0f;
 
     float col_step = (2.0f * half_fov_pad) / (float)OCEAN_COLS;
+    float col_sin[2][OCEAN_COLS + 1];
+    float col_cos[2][OCEAN_COLS + 1];
+    for (int st = 0; st < 2; st++) {
+        float stag = st ? (col_step * 0.45f) : 0.0f;
+        for (int c = 0; c <= OCEAN_COLS; c++) {
+            float fc = ((float)c / (float)OCEAN_COLS) * 2.0f - 1.0f;
+            float ang = base_yaw + fc * half_fov_pad + ((c > 0 && c < OCEAN_COLS) ? stag : 0.0f);
+            fsincos(ang, &col_sin[st][c], &col_cos[st][c]);
+        }
+    }
+
+    /* Hoist 4-wave Gerstner per-frame invariants out of the 378-vertex loop! */
+    float gw_kdx[4], gw_kdz[4], gw_wt[4], gw_amp[4], gw_qax[4], gw_qaz[4], gw_wax[4], gw_waz[4], gw_was[4], gw_st[4];
+    float wave_scale = g_weather.wave_amp;
+    float wave_t = g_ocean_time;
+    float foam_k = 0.76f + (wave_scale - 0.85f) * 0.48f;
+    for (int i = 0; i < 4; i++) {
+        const GerstnerWave *w = &k_waves[i];
+        float a  = w->amp * wave_scale;
+        float qa = w->steep * a;
+        float wa = w->k * a;
+        gw_kdx[i] = w->k * w->dx;
+        gw_kdz[i] = w->k * w->dz;
+        gw_wt[i]  = w->speed * wave_t;
+        gw_amp[i] = a;
+        gw_qax[i] = w->dx * qa;
+        gw_qaz[i] = w->dz * qa;
+        gw_wax[i] = w->dx * wa;
+        gw_waz[i] = w->dz * wa;
+        gw_was[i] = w->steep * wa;
+        gw_st[i]  = w->steep;
+    }
+    float inv_wave_145 = 1.0f / (wave_scale * 1.45f + 0.1f);
+    float inv_wave_115 = 1.0f / (wave_scale * 1.15f + 0.1f);
+    float spec_mult    = (g_weather.sun_disc_size > 0.05f) ? 260.0f : 72.0f;
+    bool  has_island_reef = (hints && hints->island_radius > 1.0f);
+    float max_isl_r2 = has_island_reef ? ((hints->island_radius * 1.62f + 74.0f) * (hints->island_radius * 1.62f + 74.0f)) : 0.0f;
 
     for (int r = 0; r <= OCEAN_RINGS; r++) {
         float dist = ring_dist[r];
         bool is_skirt = (r == OCEAN_RINGS);
         float horizon_damp = is_skirt ? 0.0f : (1.0f - clampf((dist - 125.0f) * 0.01f, 0.0f, 1.0f));
-        /* Brick/hex stagger on odd wave rings breaks up straight radial spoke lines! */
-        float stag = (!is_skirt && (r & 1)) ? (col_step * 0.45f) : 0.0f;
+        int st_idx = (!is_skirt && (r & 1)) ? 1 : 0;
 
         for (int c = 0; c <= OCEAN_COLS; c++) {
-            float fc = ((float)c / (float)OCEAN_COLS) * 2.0f - 1.0f;
-            float ang = base_yaw + fc * half_fov_pad + ((c > 0 && c < OCEAN_COLS) ? stag : 0.0f);
-            float wx = origin_x + sinf(ang) * dist;
-            float wz = origin_z + cosf(ang) * dist;
+            float wx = origin_x + col_sin[st_idx][c] * dist;
+            float wz = origin_z + col_cos[st_idx][c] * dist;
+
+            if (is_skirt) {
+                /* Outermost far-sea horizon skirt always uses fog_col & 0 spec/foam: skip all wave/lighting math! */
+                R3DVert *gv = &g_grid[r * (OCEAN_COLS + 1) + c];
+                gv->view = camera3d_world_to_view(cam, v3(wx, 0.0f, wz));
+                if (gv->view.z >= 0.75f) {
+                    float iz = 1.0f / gv->view.z;
+                    gv->inv_z = iz;
+                    gv->sx = cam->half_w + gv->view.x * cam->focal * iz;
+                    gv->sy = cam->half_h - gv->view.y * cam->focal * iz;
+                }
+                gv->r = clampf(g_weather.fog_col.x, 0.0f, 255.0f);
+                gv->g = clampf(g_weather.fog_col.y, 0.0f, 255.0f);
+                gv->b = clampf(g_weather.fog_col.z, 0.0f, 255.0f);
+                gv->u = 0.0f; gv->v = 0.0f; gv->spec = 0.0f; gv->foam = 0.0f;
+                continue;
+            }
 
             Vec3 wp, wn;
             float foam = 0.0f;
             if (horizon_damp > 0.02f) {
-                ocean_sample_gerstner(wx, wz, &wp, &wn, &foam);
-                wp.x = lerpf(wx, wp.x, horizon_damp);
-                wp.y *= horizon_damp;
-                wp.z = lerpf(wz, wp.z, horizon_damp);
-                wn = v3_norm(v3_lerp(v3(0.0f, 1.0f, 0.0f), wn, horizon_damp));
-                foam *= horizon_damp;
+                float px = wx, py = 0.0f, pz = wz;
+                float nx = 0.0f, ny = 1.0f, nz = 0.0f;
+                float crest_acc = 0.0f;
+                for (int wi = 0; wi < 4; wi++) {
+                    float s, cv;
+                    fsincos(gw_kdx[wi] * wx + gw_kdz[wi] * wz + gw_wt[wi], &s, &cv);
+                    px += gw_qax[wi] * cv;
+                    py += gw_amp[wi] * s;
+                    pz += gw_qaz[wi] * cv;
+                    nx -= gw_wax[wi] * cv;
+                    nz -= gw_waz[wi] * cv;
+                    ny -= gw_was[wi] * s;
+                    if (s > 0.0f) crest_acc += s * gw_st[wi];
+                }
+                if (ny < 0.22f) ny = 0.22f;
+                float inv_nl = fast_rsqrtf(nx * nx + ny * ny + nz * nz);
+                nx *= inv_nl; ny *= inv_nl; nz *= inv_nl;
+                wp.x = wx + (px - wx) * horizon_damp;
+                wp.y = py * horizon_damp;
+                wp.z = wz + (pz - wz) * horizon_damp;
+                float bnx = nx * horizon_damp;
+                float bny = 1.0f + (ny - 1.0f) * horizon_damp;
+                float bnz = nz * horizon_damp;
+                float inv_bn = fast_rsqrtf(bnx * bnx + bny * bny + bnz * bnz);
+                wn = v3(bnx * inv_bn, bny * inv_bn, bnz * inv_bn);
+                foam = clampf((crest_acc * foam_k - 0.56f) * 2.3f, 0.0f, 1.0f) * horizon_damp;
             } else {
                 wp = v3(wx, 0.0f, wz);
                 wn = v3(0.0f, 1.0f, 0.0f);
@@ -569,16 +671,15 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
             Vec3 V = v3_scale(to_cam, inv_cd);
 
             /* 1. Deep sapphire trough -> tropical turquoise mid */
-            float h_norm = clampf((wp.y / (g_weather.wave_amp * 1.45f + 0.1f)) * 0.5f + 0.5f, 0.0f, 1.0f);
+            float h_norm = clampf((wp.y * inv_wave_145) * 0.5f + 0.5f, 0.0f, 1.0f);
             Vec3 col = v3_lerp(g_weather.water_deep, g_weather.water_mid, h_norm);
 
             /* 2. Crystal turquoise shallow shoals + vibrant submerged Coral Reef shelves & breaking surf! */
-            if (!is_skirt && hints && hints->island_radius > 1.0f) {
+            if (has_island_reef) {
                 float idx = wp.x - hints->island_pos.x;
                 float idz = wp.z - hints->island_pos.z;
                 float id2 = idx * idx + idz * idz;
-                float max_isl = hints->island_radius * 1.62f + 74.0f;
-                if (id2 < max_isl * max_isl) {
+                if (id2 < max_isl_r2) {
                     float idist = id2 * fast_rsqrtf(id2 + 1e-4f);
                     float ang_i = atan2f(idx, idz);
                     float coast_r = hints->island_radius;
@@ -631,9 +732,9 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
             }
 
             /* 3. Subsurface Scattering — backlit emerald/cyan glow through thin wave crests! */
-            float back_scatter = clampf(v3_dot(V, v3_scale(sun, -1.0f)) * 0.5f + 0.5f, 0.0f, 1.0f);
-            float sss = clampf(wp.y / (g_weather.wave_amp * 1.15f + 0.1f), 0.0f, 1.0f);
-            sss = sss * sss * (0.35f + 0.65f * back_scatter) * (1.0f - clampf(cam_dist / 95.0f, 0.0f, 1.0f));
+            float back_scatter = clampf(-(V.x * sun.x + V.y * sun.y + V.z * sun.z) * 0.5f + 0.5f, 0.0f, 1.0f);
+            float sss = clampf(wp.y * inv_wave_115, 0.0f, 1.0f);
+            sss = sss * sss * (0.35f + 0.65f * back_scatter) * (1.0f - clampf(cam_dist * (1.0f / 95.0f), 0.0f, 1.0f));
             col = v3_lerp(col, g_weather.water_subsurface, sss * 0.80f);
 
             /* 4. Schlick Fresnel Sky Reflection */
@@ -641,7 +742,7 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
             float om = 1.0f - ndotv;
             float fresnel = 0.06f + 0.78f * (om * om * om);
             Vec3 sky_ref = g_weather.sky_horizon;
-            float sun_az = clampf(v3_dot(v3_scale(V, -1.0f), sun), 0.0f, 1.0f);
+            float sun_az = clampf(-(V.x * sun.x + V.y * sun.y + V.z * sun.z), 0.0f, 1.0f);
             sky_ref = v3_lerp(sky_ref, g_weather.sun_glow_col, sun_az * sun_az * 0.45f);
             col = v3_lerp(col, sky_ref, fresnel * 0.82f);
 
@@ -651,7 +752,7 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
             float sp2 = ndoth * ndoth;
             float sp4 = sp2 * sp2;
             float sp12 = sp4 * sp4 * sp4;
-            float spec_val = is_skirt ? 0.0f : (sp12 * (g_weather.sun_disc_size > 0.05f ? 260.0f : 72.0f));
+            float spec_val = sp12 * spec_mult;
 
             if (spec_val > 150.0f && cam_dist < 140.0f && ((r + c) & 1) == 0) {
                 Vec3 vp_tmp = camera3d_world_to_view(cam, wp);
@@ -785,6 +886,12 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
 
             R3DVert *gv = &g_grid[r * (OCEAN_COLS + 1) + c];
             gv->view = camera3d_world_to_view(cam, wp);
+            if (gv->view.z >= 0.75f) {
+                float iz = 1.0f / gv->view.z;
+                gv->inv_z = iz;
+                gv->sx = cam->half_w + gv->view.x * cam->focal * iz;
+                gv->sy = cam->half_h - gv->view.y * cam->focal * iz;
+            }
             gv->r = clampf(col.x, 0.0f, 255.0f);
             gv->g = clampf(col.y, 0.0f, 255.0f);
             gv->b = clampf(col.z, 0.0f, 255.0f);
@@ -810,21 +917,38 @@ void ocean_render_water(R3DTarget *t, const Camera3D *cam, const OceanSceneHints
             const R3DVert *v01 = &g_grid[row1 + c];
             const R3DVert *v11 = &g_grid[row1 + c + 1];
 
-            if (v00->view.z < 0.3f && v10->view.z < 0.3f &&
-                v01->view.z < 0.3f && v11->view.z < 0.3f) {
+            if (v00->view.z < 0.75f && v10->view.z < 0.75f &&
+                v01->view.z < 0.75f && v11->view.z < 0.75f) {
                 continue;
             }
+            bool all_proj = (v00->view.z >= 0.75f && v10->view.z >= 0.75f &&
+                             v01->view.z >= 0.75f && v11->view.z >= 0.75f);
             if (r == OCEAN_RINGS - 1) {
                 /* Outermost far-sea skirt (235m -> 1750m): smooth Gouraud horizon (zero UV aliasing + faster!) */
-                r3d_draw_tri_gouraud(t, cam, *v00, *v01, *v10, true);
-                r3d_draw_tri_gouraud(t, cam, *v10, *v01, *v11, true);
+                if (all_proj) {
+                    r3d_draw_tri_gouraud_proj(t, v00, v01, v10, true);
+                    r3d_draw_tri_gouraud_proj(t, v10, v01, v11, true);
+                } else {
+                    r3d_draw_tri_gouraud(t, cam, *v00, *v01, *v10, true);
+                    r3d_draw_tri_gouraud(t, cam, *v10, *v01, *v11, true);
+                }
             } else if ((r + c) & 1) {
                 /* Alternating diamond triangulation (/ \) breaks up directional grid Mach bands! */
-                r3d_draw_tri_water(t, cam, *v00, *v01, *v11, scroll_u, scroll_v, sr, sg, sb);
-                r3d_draw_tri_water(t, cam, *v00, *v11, *v10, scroll_u, scroll_v, sr, sg, sb);
+                if (all_proj) {
+                    r3d_draw_tri_water_proj(t, v00, v01, v11, scroll_u, scroll_v);
+                    r3d_draw_tri_water_proj(t, v00, v11, v10, scroll_u, scroll_v);
+                } else {
+                    r3d_draw_tri_water(t, cam, *v00, *v01, *v11, scroll_u, scroll_v, sr, sg, sb);
+                    r3d_draw_tri_water(t, cam, *v00, *v11, *v10, scroll_u, scroll_v, sr, sg, sb);
+                }
             } else {
-                r3d_draw_tri_water(t, cam, *v00, *v01, *v10, scroll_u, scroll_v, sr, sg, sb);
-                r3d_draw_tri_water(t, cam, *v10, *v01, *v11, scroll_u, scroll_v, sr, sg, sb);
+                if (all_proj) {
+                    r3d_draw_tri_water_proj(t, v00, v01, v10, scroll_u, scroll_v);
+                    r3d_draw_tri_water_proj(t, v10, v01, v11, scroll_u, scroll_v);
+                } else {
+                    r3d_draw_tri_water(t, cam, *v00, *v01, *v10, scroll_u, scroll_v, sr, sg, sb);
+                    r3d_draw_tri_water(t, cam, *v10, *v01, *v11, scroll_u, scroll_v, sr, sg, sb);
+                }
             }
         }
     }

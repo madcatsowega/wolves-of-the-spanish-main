@@ -8,4 +8,5 @@ build/
 *.mp3
 opk/music/*.adp
 docs/demo.mp4
+profile/
 .DS_Store

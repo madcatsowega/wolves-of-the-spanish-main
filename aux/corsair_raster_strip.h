@@ -10,12 +10,34 @@
  * - 64-bit safe horizontal pre-stepping (MIPS mult + shift -> zero overflow on wide near-plane tris!)
  */
 
-static const uint8_t k_strip_bayer4x4[4][4] = {
-    {  0,  8,  2, 10 },
-    { 12,  4, 14,  6 },
-    {  3, 11,  1,  9 },
-    { 15,  7, 13,  5 }
+/* Pre-offset 4x4 Bayer dither tables: rb = (d>>1)-4, g = (d>>2)-2 (saves 4 ops/pixel!) */
+static const int8_t k_strip_bayer_rb[4][4] = {
+    { -4,  0, -3,  1 },
+    {  2, -2,  3, -1 },
+    { -3,  1, -4,  0 },
+    {  3, -1,  2, -2 }
 };
+static const int8_t k_strip_bayer_g[4][4] = {
+    { -2,  0, -2,  0 },
+    {  1, -1,  1, -1 },
+    { -2,  0, -2,  0 },
+    {  1, -1,  1, -1 }
+};
+
+static inline uint16_t strip_z16_from_fp(int32_t cz) {
+    /* Branchless max(cz, 0) >> 14 */
+    int32_t zc = cz & ~(cz >> 31);
+    return (uint16_t)((uint32_t)zc >> 14);
+}
+
+static inline uint16_t strip_pack_rgb_fast(int r, int g, int b) {
+    if (__builtin_expect((unsigned)(r | g | b) > 255U, 0)) {
+        if ((unsigned)r > 255U) r = (r < 0) ? 0 : 255;
+        if ((unsigned)g > 255U) g = (g < 0) ? 0 : 255;
+        if ((unsigned)b > 255U) b = (b < 0) ? 0 : 255;
+    }
+    return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
 
 /* Overflow-proof 16.16 horizontal pre-step: (dx_fp16 * grad) >> 16 using native 64-bit mult */
 static inline int32_t step_fp16(int32_t dx_fp16, int32_t grad) {
@@ -112,21 +134,19 @@ static inline void corsair_raster_tri_in_strip(
             int local_y = y - strip_y;
             uint16_t *crow = strip_color + local_y * strip_stride;
             uint16_t *zrow = strip_z16   + local_y * w;
-            const uint8_t *bayer = k_strip_bayer4x4[y & 3];
+            const int8_t *brb = k_strip_bayer_rb[y & 3];
+            const int8_t *bg  = k_strip_bayer_g[y & 3];
 
             if (kind == CORSAIR_TRI_GOURAUD) {
                 for (int x = x_start; x < x_end; x++) {
-                    uint16_t z16 = (uint16_t)((uint32_t)(cz > 0 ? cz : 0) >> 14);
+                    uint16_t z16 = strip_z16_from_fp(cz);
                     if (z16 < zrow[x]) {
                         zrow[x] = z16;
-                        int d = (int)bayer[x & 3];
-                        int r = (cr >> 16) + (d >> 1) - 4;
-                        int g = (cg >> 16) + (d >> 2) - 2;
-                        int b = (cb >> 16) + (d >> 1) - 4;
-                        if ((unsigned)r > 255U) r = (r < 0) ? 0 : 255;
-                        if ((unsigned)g > 255U) g = (g < 0) ? 0 : 255;
-                        if ((unsigned)b > 255U) b = (b < 0) ? 0 : 255;
-                        crow[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                        int xi = x & 3;
+                        int drb = brb[xi];
+                        crow[x] = strip_pack_rgb_fast((cr >> 16) + drb,
+                                                      (cg >> 16) + bg[xi],
+                                                      (cb >> 16) + drb);
                     }
                     cz += dz_dx; cr += dr_dx; cg += dg_dx; cb += db_dx;
                 }
@@ -140,24 +160,83 @@ static inline void corsair_raster_tri_in_strip(
                 if (wflags == 0U) {
                     /* Fast plain ocean span (capillary ripples only) */
                     for (int x = x_start; x < x_end; x++) {
-                        uint16_t z16 = (uint16_t)((uint32_t)(cz > 0 ? cz : 0) >> 14);
+                        uint16_t z16 = strip_z16_from_fp(cz);
                         if (z16 < zrow[x]) {
                             zrow[x] = z16;
                             int u1 = (cu >> 16) & 63;
                             int v1 = (cv >> 16) & 63;
-                            int rip = (int)(water_tex[(v1 << 6) + u1] >> 4); /* 0..15 */
-                            int mod = (rip - 8) << 1; /* -16..+14 */
-                            int d = (int)bayer[x & 3];
-                            int r = (cr >> 16) + mod + (d >> 1) - 4;
-                            int g = (cg >> 16) + mod + (d >> 2) - 2;
-                            int b = (cb >> 16) + mod + (d >> 1) - 4;
-                            if ((unsigned)r > 255U) r = (r < 0) ? 0 : 255;
-                            if ((unsigned)g > 255U) g = (g < 0) ? 0 : 255;
-                            if ((unsigned)b > 255U) b = (b < 0) ? 0 : 255;
-                            crow[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                            int rip = (int)(water_tex[(v1 << 6) + u1] >> 4);
+                            int mod = (rip - 8) << 1;
+                            int xi = x & 3;
+                            int drb = mod + brb[xi];
+                            crow[x] = strip_pack_rgb_fast((cr >> 16) + drb,
+                                                          (cg >> 16) + mod + bg[xi],
+                                                          (cb >> 16) + drb);
                         }
                         cz += dz_dx; cr += dr_dx; cg += dg_dx; cb += db_dx;
                         cu += du_dx; cv += dv_dx;
+                    }
+                } else if (wflags == CORSAIR_WATER_HAS_FOAM) {
+                    /* Foam-only ocean span (no specular stepping/glint checks!) */
+                    int32_t df_dx = tri->df_dx;
+                    int32_t cf = fa + step_fp16(dx_fp, df_dx);
+                    for (int x = x_start; x < x_end; x++) {
+                        uint16_t z16 = strip_z16_from_fp(cz);
+                        if (z16 < zrow[x]) {
+                            zrow[x] = z16;
+                            uint8_t tex = water_tex[(((cv >> 16) & 63) << 6) + ((cu >> 16) & 63)];
+                            int mod = ((int)(tex >> 4) - 8) << 1;
+                            int r = (cr >> 16) + mod;
+                            int g = (cg >> 16) + mod;
+                            int b = (cb >> 16) + mod;
+                            int fv = cf >> 16;
+                            if (fv > 12) {
+                                int fmix = (fv * ((int)(tex & 15U) + 4)) >> 4;
+                                if (fmix > 64) {
+                                    int fa8 = (fmix - 64) << 1;
+                                    if (fa8 > 240) fa8 = 240;
+                                    r += ((foam_r - r) * fa8) >> 8;
+                                    g += ((foam_g - g) * fa8) >> 8;
+                                    b += ((foam_b - b) * fa8) >> 8;
+                                }
+                            }
+                            int xi = x & 3;
+                            int drb = brb[xi];
+                            crow[x] = strip_pack_rgb_fast(r + drb, g + bg[xi], b + drb);
+                        }
+                        cz += dz_dx; cr += dr_dx; cg += dg_dx; cb += db_dx;
+                        cu += du_dx; cv += dv_dx; cf += df_dx;
+                    }
+                } else if (wflags == CORSAIR_WATER_HAS_SPEC) {
+                    /* Specular-glint-only ocean span (no foam stepping/cellular checks!) */
+                    int32_t ds_dx = tri->ds_dx;
+                    int32_t cs = sa + step_fp16(dx_fp, ds_dx);
+                    for (int x = x_start; x < x_end; x++) {
+                        uint16_t z16 = strip_z16_from_fp(cz);
+                        if (z16 < zrow[x]) {
+                            zrow[x] = z16;
+                            int rip = (int)(water_tex[(((cv >> 16) & 63) << 6) + ((cu >> 16) & 63)] >> 4);
+                            int mod = (rip - 8) << 1;
+                            int r = (cr >> 16) + mod;
+                            int g = (cg >> 16) + mod;
+                            int b = (cb >> 16) + mod;
+                            int sp = cs >> 16;
+                            if (sp > 24) {
+                                int glint = sp + ((rip - 9) << 5);
+                                if (glint > 96) {
+                                    int gi = glint - 96;
+                                    if (gi > 255) gi = 255;
+                                    r += (spec_r * gi) >> 8;
+                                    g += (spec_g * gi) >> 8;
+                                    b += (spec_b * gi) >> 8;
+                                }
+                            }
+                            int xi = x & 3;
+                            int drb = brb[xi];
+                            crow[x] = strip_pack_rgb_fast(r + drb, g + bg[xi], b + drb);
+                        }
+                        cz += dz_dx; cr += dr_dx; cg += dg_dx; cb += db_dx;
+                        cu += du_dx; cv += dv_dx; cs += ds_dx;
                     }
                 } else {
                     /* Full Storm-Ocean span: capillary ripples + lacy cellular foam + dancing sun glitter! */
@@ -167,24 +246,19 @@ static inline void corsair_raster_tri_in_strip(
                     int32_t cf = fa + step_fp16(dx_fp, df_dx);
 
                     for (int x = x_start; x < x_end; x++) {
-                        uint16_t z16 = (uint16_t)((uint32_t)(cz > 0 ? cz : 0) >> 14);
+                        uint16_t z16 = strip_z16_from_fp(cz);
                         if (z16 < zrow[x]) {
                             zrow[x] = z16;
-                            int u1 = (cu >> 16) & 63;
-                            int v1 = (cv >> 16) & 63;
-                            uint8_t tex = water_tex[(v1 << 6) + u1];
-                            int rip   = (int)(tex >> 4);   /* 0..15 */
-                            int lfoam = (int)(tex & 15U);  /* 0..15 lacy foam cell */
-
+                            uint8_t tex = water_tex[(((cv >> 16) & 63) << 6) + ((cu >> 16) & 63)];
+                            int rip   = (int)(tex >> 4);
+                            int lfoam = (int)(tex & 15U);
                             int mod = (rip - 8) << 1;
                             int r = (cr >> 16) + mod;
                             int g = (cg >> 16) + mod;
                             int b = (cb >> 16) + mod;
 
-                            /* Lacy broken seafoam for crests, curved wakes & shore surf! */
                             int fv = cf >> 16;
                             if (fv > 12) {
-                                /* Threshold foam against lacy cellular pattern for frothy filaments! */
                                 int fmix = (fv * (lfoam + 4)) >> 4;
                                 if (fmix > 64) {
                                     int fa8 = (fmix - 64) << 1;
@@ -195,7 +269,6 @@ static inline void corsair_raster_tri_in_strip(
                                 }
                             }
 
-                            /* Sparkling sun/moon glitter broken up by capillary ripples */
                             int sp = cs >> 16;
                             if (sp > 24) {
                                 int glint = sp + ((rip - 9) << 5);
@@ -208,14 +281,9 @@ static inline void corsair_raster_tri_in_strip(
                                 }
                             }
 
-                            int d = (int)bayer[x & 3];
-                            r += (d >> 1) - 4;
-                            g += (d >> 2) - 2;
-                            b += (d >> 1) - 4;
-                            if ((unsigned)r > 255U) r = (r < 0) ? 0 : 255;
-                            if ((unsigned)g > 255U) g = (g < 0) ? 0 : 255;
-                            if ((unsigned)b > 255U) b = (b < 0) ? 0 : 255;
-                            crow[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                            int xi = x & 3;
+                            int drb = brb[xi];
+                            crow[x] = strip_pack_rgb_fast(r + drb, g + bg[xi], b + drb);
                         }
                         cz += dz_dx; cr += dr_dx; cg += dg_dx; cb += db_dx;
                         cu += du_dx; cv += dv_dx; cs += ds_dx; cf += df_dx;
@@ -225,7 +293,7 @@ static inline void corsair_raster_tri_in_strip(
                 int alpha256 = (int)tri->param;
                 if (kind == CORSAIR_TRI_ADD) {
                     for (int x = x_start; x < x_end; x++) {
-                        uint16_t z16 = (uint16_t)((uint32_t)(cz > 0 ? cz : 0) >> 14);
+                        uint16_t z16 = strip_z16_from_fp(cz);
                         if (z16 < zrow[x]) {
                             int r = cr >> 16; if ((unsigned)r > 255U) r = (r < 0) ? 0 : 255;
                             int g = cg >> 16; if ((unsigned)g > 255U) g = (g < 0) ? 0 : 255;
@@ -237,7 +305,7 @@ static inline void corsair_raster_tri_in_strip(
                     }
                 } else {
                     for (int x = x_start; x < x_end; x++) {
-                        uint16_t z16 = (uint16_t)((uint32_t)(cz > 0 ? cz : 0) >> 14);
+                        uint16_t z16 = strip_z16_from_fp(cz);
                         if (z16 < zrow[x]) {
                             int r = cr >> 16; if ((unsigned)r > 255U) r = (r < 0) ? 0 : 255;
                             int g = cg >> 16; if ((unsigned)g > 255U) g = (g < 0) ? 0 : 255;

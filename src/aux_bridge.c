@@ -36,6 +36,21 @@ static bool            g_guard_started = false;
 static bool     g_gfx_inflight = false;
 static uint32_t g_gfx_seq = 0;
 
+/* Core-0-only software fallback buffers (prevents NULL deref if /dev/jz_aux is busy/absent!) */
+static CorsairTri *g_fallback_tris = NULL;
+static uint16_t   *g_fallback_bidx = NULL;
+
+static void aux_setup_fallback_buffers(void) {
+    if (!g_fallback_tris) g_fallback_tris = (CorsairTri *)calloc(CORSAIR_DL_CAP, sizeof(CorsairTri));
+    if (!g_fallback_bidx) g_fallback_bidx = (uint16_t *)calloc(CORSAIR_MAX_BANDS * CORSAIR_MAX_BAND_TRIS, sizeof(uint16_t));
+    for (int i = 0; i < AUX_DL_SLOTS; i++) {
+        g_aux_bridge.tris_virt_slot[i] = g_fallback_tris;
+        g_aux_bridge.band_idx_virt_slot[i] = g_fallback_bidx;
+    }
+    g_aux_bridge.tris_virt = g_fallback_tris;
+    g_aux_bridge.band_idx_virt = g_fallback_bidx;
+}
+
 /* Audio state */
 static SDL_AudioDeviceID g_aud_dev = 0;
 static volatile uint32_t g_aud_wave_q8 = 96;
@@ -176,13 +191,15 @@ bool aux_bridge_init(const uint8_t *water_tex_4k) {
     g_aux_ctx = jz_aux_open();
     if (!g_aux_ctx) {
         fprintf(stderr, "Corsair+: /dev/jz_aux unavailable, running Core 0 only\n");
+        aux_setup_fallback_buffers();
         return false;
     }
 
     if (jz_aux_dma_alloc(g_aux_ctx, DMA_TOTAL_BYTES, JZ_AUX_DMA_CACHED, &g_dma) < 0) {
-        fprintf(stderr, "Corsair+: jz_aux_dma_alloc(512KB) failed\n");
+        fprintf(stderr, "Corsair+: jz_aux_dma_alloc(%u KB) failed\n", DMA_TOTAL_BYTES >> 10);
         jz_aux_close(g_aux_ctx);
         g_aux_ctx = NULL;
+        aux_setup_fallback_buffers();
         return false;
     }
 
@@ -195,6 +212,7 @@ bool aux_bridge_init(const uint8_t *water_tex_4k) {
         jz_aux_dma_free(g_aux_ctx, &g_dma);
         jz_aux_close(g_aux_ctx);
         g_aux_ctx = NULL;
+        aux_setup_fallback_buffers();
         return false;
     }
 
@@ -206,6 +224,7 @@ bool aux_bridge_init(const uint8_t *water_tex_4k) {
             jz_aux_dma_free(g_aux_ctx, &g_dma);
             jz_aux_close(g_aux_ctx);
             g_aux_ctx = NULL;
+            aux_setup_fallback_buffers();
             return false;
         }
     }
@@ -237,17 +256,45 @@ bool aux_bridge_init(const uint8_t *water_tex_4k) {
         return false;
     }
 
-    g_aux_bridge.hw_active     = true;
-    g_aux_bridge.fb_virt       = (uint16_t *)((uint8_t *)g_dma.virt + DMA_OFF_FB);
-    g_aux_bridge.fb_phys       = g_dma.phys + DMA_OFF_FB;
-    g_aux_bridge.tris_virt     = (CorsairTri *)((uint8_t *)g_dma.virt + DMA_OFF_TRIS);
-    g_aux_bridge.tris_phys     = g_dma.phys + DMA_OFF_TRIS;
-    g_aux_bridge.band_idx_virt = (uint16_t *)((uint8_t *)g_dma.virt + DMA_OFF_BAND_IDX);
-    g_aux_bridge.band_idx_phys = g_dma.phys + DMA_OFF_BAND_IDX;
+    g_aux_bridge.hw_active = true;
+    for (int i = 0; i < AUX_FB_SLOTS; i++) {
+        g_aux_bridge.fb_virt_slot[i] = (uint16_t *)((uint8_t *)g_dma.virt + DMA_OFF_FB_SLOT(i));
+        g_aux_bridge.fb_phys_slot[i] = g_dma.phys + DMA_OFF_FB_SLOT(i);
+    }
+    for (int i = 0; i < AUX_DL_SLOTS; i++) {
+        g_aux_bridge.tris_virt_slot[i]     = (CorsairTri *)((uint8_t *)g_dma.virt + DMA_OFF_TRIS_SLOT(i));
+        g_aux_bridge.tris_phys_slot[i]     = g_dma.phys + DMA_OFF_TRIS_SLOT(i);
+        g_aux_bridge.band_idx_virt_slot[i] = (uint16_t *)((uint8_t *)g_dma.virt + DMA_OFF_BAND_IDX_SLOT(i));
+        g_aux_bridge.band_idx_phys_slot[i] = g_dma.phys + DMA_OFF_BAND_IDX_SLOT(i);
+    }
+    aux_bridge_select_slot(0, 0);
 
-    fprintf(stderr, "Corsair+: 330 MHz AUX active! fw=%uB magic=0x%08x dma_phys=0x%08x\n",
+    fprintf(stderr, "Corsair+: 330 MHz AUX active! fw=%uB magic=0x%08x dma_phys=0x%08x (3xFB+2xDL)\n",
             CORSAIR_AUX_FW_SIZE, g_mb->magic, g_dma.phys);
     return true;
+}
+
+void aux_bridge_select_slot(int fb_slot, int dl_slot) {
+    if (fb_slot < 0 || fb_slot >= AUX_FB_SLOTS) fb_slot = 0;
+    if (dl_slot < 0 || dl_slot >= AUX_DL_SLOTS) dl_slot = 0;
+    g_aux_bridge.cur_fb_slot = fb_slot;
+    g_aux_bridge.cur_dl_slot = dl_slot;
+    if (g_aux_bridge.hw_active) {
+        g_aux_bridge.fb_virt       = g_aux_bridge.fb_virt_slot[fb_slot];
+        g_aux_bridge.fb_phys       = g_aux_bridge.fb_phys_slot[fb_slot];
+        g_aux_bridge.tris_virt     = g_aux_bridge.tris_virt_slot[dl_slot];
+        g_aux_bridge.tris_phys     = g_aux_bridge.tris_phys_slot[dl_slot];
+        g_aux_bridge.band_idx_virt = g_aux_bridge.band_idx_virt_slot[dl_slot];
+        g_aux_bridge.band_idx_phys = g_aux_bridge.band_idx_phys_slot[dl_slot];
+    }
+}
+
+void aux_bridge_flush_core0_rows(int fb_slot, int fb_stride_bytes, int core0_rows_end) {
+    if (!g_aux_bridge.hw_active || !g_aux_ctx || core0_rows_end <= 0) return;
+    if (fb_slot < 0 || fb_slot >= AUX_FB_SLOTS) fb_slot = 0;
+    jz_aux_dma_sync(g_aux_ctx, &g_dma, DMA_OFF_FB_SLOT(fb_slot),
+                    (uint32_t)(core0_rows_end * fb_stride_bytes),
+                    JZ_AUX_SYNC_TO_DEV);
 }
 
 bool aux_bridge_kick_gfx(int render_w, int render_h, int fb_stride_bytes,
@@ -256,34 +303,46 @@ bool aux_bridge_kick_gfx(int render_w, int render_h, int fb_stride_bytes,
                          const uint32_t *band_counts, uint32_t tri_count) {
     if (!g_aux_bridge.hw_active || !g_mb || band_start >= band_end) return false;
 
+    int fb_s = g_aux_bridge.cur_fb_slot;
+    int dl_s = g_aux_bridge.cur_dl_slot;
+
     pthread_mutex_lock(&g_aux_mtx);
 
-    /* Flush display list & band index tables to physical DDR2 for DMAGP1 */
+    /* Ensure any previous AUX GFX job is done before overwriting mailbox */
+    if (g_gfx_inflight) {
+        while (g_mb->done_seq != g_gfx_seq) {
+            __asm__ __volatile__("" ::: "memory");
+        }
+        g_gfx_inflight = false;
+        guard_release();
+    }
+
+    /* Flush display list & band index tables for active DL slot to physical DDR2 */
     if (tri_count > 0) {
-        jz_aux_dma_sync(g_aux_ctx, &g_dma, DMA_OFF_TRIS, tri_count * sizeof(CorsairTri),
+        jz_aux_dma_sync(g_aux_ctx, &g_dma, DMA_OFF_TRIS_SLOT(dl_s), tri_count * sizeof(CorsairTri),
                         JZ_AUX_SYNC_TO_DEV);
     }
-    jz_aux_dma_sync(g_aux_ctx, &g_dma, DMA_OFF_BAND_IDX,
+    jz_aux_dma_sync(g_aux_ctx, &g_dma, DMA_OFF_BAND_IDX_SLOT(dl_s),
                     (uint32_t)(band_end) * (CORSAIR_MAX_BAND_TRIS * 2U),
                     JZ_AUX_SYNC_TO_DEV);
 
-    /* If AUX's top bands overlap sky_bottom_y, flush ONLY those sky rows to DDR2 */
+    /* If AUX's bands overlap sky_bottom_y, flush those sky rows of active FB slot to DDR2 */
     int aux_y0 = band_start * (int)CORSAIR_BAND_H;
     if (aux_y0 < sky_bottom_y) {
         int sky_rows = sky_bottom_y - aux_y0;
         if (aux_y0 + sky_rows > render_h) sky_rows = render_h - aux_y0;
         if (sky_rows > 0) {
             jz_aux_dma_sync(g_aux_ctx, &g_dma,
-                            DMA_OFF_FB + (uint32_t)(aux_y0 * fb_stride_bytes),
+                            DMA_OFF_FB_SLOT(fb_s) + (uint32_t)(aux_y0 * fb_stride_bytes),
                             (uint32_t)(sky_rows * fb_stride_bytes),
                             JZ_AUX_SYNC_TO_DEV);
         }
     }
 
-    g_mb->fb_phys         = g_aux_bridge.fb_phys;
+    g_mb->fb_phys         = g_aux_bridge.fb_phys_slot[fb_s];
     g_mb->fb_stride_bytes = (uint32_t)fb_stride_bytes;
-    g_mb->tri_dl_phys     = g_aux_bridge.tris_phys;
-    g_mb->band_idx_phys   = g_aux_bridge.band_idx_phys;
+    g_mb->tri_dl_phys     = g_aux_bridge.tris_phys_slot[dl_s];
+    g_mb->band_idx_phys   = g_aux_bridge.band_idx_phys_slot[dl_s];
     g_mb->render_w        = (uint32_t)render_w;
     g_mb->render_h        = (uint32_t)render_h;
     g_mb->band_start      = (uint32_t)band_start;
@@ -309,16 +368,8 @@ bool aux_bridge_kick_gfx(int render_w, int render_h, int fb_stride_bytes,
     return true;
 }
 
-void aux_bridge_finish_gfx(int fb_stride_bytes, int core0_rows_end) {
+void aux_bridge_wait_gfx(void) {
     if (!g_aux_bridge.hw_active || !g_mb) return;
-
-    /* Flush Core 0's disjoint top rows [0 .. core0_rows_end) to DDR2 while AUX finishes bottom rows! */
-    if (core0_rows_end > 0) {
-        jz_aux_dma_sync(g_aux_ctx, &g_dma, DMA_OFF_FB,
-                        (uint32_t)(core0_rows_end * fb_stride_bytes),
-                        JZ_AUX_SYNC_TO_DEV);
-    }
-
     double tw0 = mono_ms();
     pthread_mutex_lock(&g_aux_mtx);
     if (g_gfx_inflight) {
@@ -331,6 +382,12 @@ void aux_bridge_finish_gfx(int fb_stride_bytes, int core0_rows_end) {
     }
     pthread_mutex_unlock(&g_aux_mtx);
     g_aux_bridge.last_aux_wait_ms = (float)(mono_ms() - tw0);
+}
+
+void aux_bridge_finish_gfx(int fb_stride_bytes, int core0_rows_end) {
+    if (!g_aux_bridge.hw_active || !g_mb) return;
+    aux_bridge_flush_core0_rows(g_aux_bridge.cur_fb_slot, fb_stride_bytes, core0_rows_end);
+    aux_bridge_wait_gfx();
 }
 
 void aux_bridge_wait_idle(void) {
@@ -451,6 +508,8 @@ void aux_bridge_shutdown(void) {
         jz_aux_close(g_aux_ctx);
         g_aux_ctx = NULL;
     }
+    if (g_fallback_tris) { free(g_fallback_tris); g_fallback_tris = NULL; }
+    if (g_fallback_bidx) { free(g_fallback_bidx); g_fallback_bidx = NULL; }
     g_mb = NULL;
     g_aux_bridge.hw_active = false;
 }
@@ -471,6 +530,10 @@ bool aux_bridge_init(const uint8_t *water_tex_4k) {
     return false;
 }
 void aux_bridge_shutdown(void) {}
+void aux_bridge_select_slot(int fb_slot, int dl_slot) { (void)fb_slot; (void)dl_slot; }
+void aux_bridge_flush_core0_rows(int fb_slot, int fb_stride_bytes, int core0_rows_end) {
+    (void)fb_slot; (void)fb_stride_bytes; (void)core0_rows_end;
+}
 bool aux_bridge_kick_gfx(int render_w, int render_h, int fb_stride_bytes,
                          int band_start, int band_end, int sky_bottom_y,
                          uint16_t water_deep_565, uint32_t spec_rgb, uint32_t foam_rgb,
@@ -480,6 +543,7 @@ bool aux_bridge_kick_gfx(int render_w, int render_h, int fb_stride_bytes,
     (void)band_counts; (void)tri_count;
     return false;
 }
+void aux_bridge_wait_gfx(void) {}
 void aux_bridge_finish_gfx(int fb_stride_bytes, int core0_rows_end) {
     (void)fb_stride_bytes; (void)core0_rows_end;
 }

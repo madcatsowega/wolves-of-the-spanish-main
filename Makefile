@@ -46,6 +46,13 @@ CFLAGS_TARGET := $(CFLAGS_COMMON) -O3 -mips32 -mhard-float -mno-mips16 \
                  -DRETROFW=1 -I$(SYSROOT)/usr/include/SDL2 -I$(SYSROOT)/usr/include
 LDFLAGS_TARGET := -L$(SYSROOT)/usr/lib -lSDL2 -lgc200 -ljzaux -lpthread -lm
 
+ifeq ($(PGO),generate)
+  CFLAGS_TARGET  += -fprofile-generate=/tmp/spanish_pgo
+  LDFLAGS_TARGET += -lgcov
+else ifeq ($(PGO),use)
+  CFLAGS_TARGET  += -fprofile-use=$(CURDIR)/profile -fprofile-correction -fno-reorder-blocks-and-partition
+endif
+
 HOST_CC      ?= gcc
 HOST_CFLAGS  := $(CFLAGS_COMMON) -O3 -g -DHOST_BUILD=1
 HOST_LDFLAGS := -lm

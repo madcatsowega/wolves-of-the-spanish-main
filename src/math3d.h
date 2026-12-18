@@ -49,6 +49,12 @@ static inline float fcos(float rad) {
     return g_cos_lut[idx & TRIG_LUT_MASK];
 }
 
+static inline void fsincos(float rad, float *out_s, float *out_c) {
+    int idx = (int)(rad * (float)TRIG_LUT_SIZE / TWO_PI_F) & TRIG_LUT_MASK;
+    *out_s = g_sin_lut[idx];
+    *out_c = g_cos_lut[idx];
+}
+
 static inline float clampf(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
