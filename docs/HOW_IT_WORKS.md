@@ -1,4 +1,4 @@
-# ⚓ How *Wolves of the Spanish Main* Works (In Plain English)
+# ⚓ How *Wolves of the Spanish Main* Voxel Engine Works 
 
 *A jargon-free guide to the custom Storm-Voxel 3D engine, what makes it unusual on retro handheld hardware, and the clever tricks that make it run smoothly.*
 
